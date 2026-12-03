@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Robot Simulator</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--text:#1d2330;--muted:#5f6878;--line:#d5d9e0;--btn:#eef0f4;--btn-h:#e0e4ec;--accent:#2f6fed;--accent-t:#fff;
+color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171d;--card:#1e222b;--text:#e8ebf1;--muted:#9aa3b2;--line:#363c49;--btn:#2a2f3a;--btn-h:#353b49;--accent:#5b8cff;--accent-t:#0b1020;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14171d;--card:#1e222b;--text:#e8ebf1;--muted:#9aa3b2;--line:#363c49;--btn:#2a2f3a;--btn-h:#353b49;--accent:#5b8cff;--accent-t:#0b1020;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif}
+.app{display:flex;gap:16px;padding:16px;max-width:1200px;margin:0 auto;align-items:flex-start}
+.stage{flex:1 1 auto;min-width:0;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+canvas{display:block;width:100%;height:auto;aspect-ratio:1/1;touch-action:manipulation}
+canvas.pick{cursor:crosshair}
+.panel{flex:0 0 280px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+h1{font-size:18px;margin:0 0 12px}
+h2{font-size:13px;margin:16px 0 8px;color:var(--muted);letter-spacing:.04em}
+.col{display:flex;flex-direction:column;gap:6px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{font:inherit;color:var(--text);background:var(--btn);border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer}
+button:hover{background:var(--btn-h)}
+button.primary{background:var(--accent);color:var(--accent-t);border-color:var(--accent)}
+input[type=range]{width:100%}
+.info div{font-size:13px;padding:2px 0}
+.legend{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:1px solid var(--line)}
+@media (max-width:820px){.app{flex-direction:column;padding:10px}.panel{flex:none;width:100%}.stage{width:100%}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage"><canvas id="cv"></canvas></div>
+  <aside class="panel">
+    <h1>Simulator Control</h1>
+    <h2>Simulation Controls</h2>
+    <div class="col">
+      <button id="start" class="primary">Start</button>
+      <button id="stop">Stop</button>
+      <button id="reset">Reset</button>
+      <button id="restart">Restart</button>
+      <button id="mode">Mode Switch</button>
+    </div>
+    <h2>Grid Settings</h2>
+    <div class="grid2">
+      <button id="hp">Height +</button><button id="hm">Height -</button>
+      <button id="wp">Width +</button><button id="wm">Width -</button>
+    </div>
+    <h2>Frequency (Hz)</h2>
+    <input type="range" id="speed" min="0" max="10" step="1" value="5">
+    <h2>Simulation Info</h2>
+    <div class="info" id="info"></div>
+    <h2>Legend</h2>
+    <div class="legend">
+      <span><i class="dot" style="background:#f00"></i>RED</span>
+      <span><i class="dot" style="background:#00f"></i>BLUE</span>
+      <span><i class="dot" style="background:#ff0"></i>YELLOW</span>
+      <span><i class="dot" style="background:#000"></i>BLACK</span>
+      <span><i class="dot" style="background:#f0f"></i>PURPLE</span>
+      <span><i class="dot" style="background:#0ff"></i>Pool</span>
+      <span><i class="dot" style="background:#0f0"></i>Entry</span>
+      <span><i class="dot" style="background:orange;border-radius:2px"></i>Object</span>
+    </div>
+  </aside>
+</div>
+<script>
+"use strict";
+const R="RED",B="BLUE",K="BLACK",Y="YELLOW",P="PURPLE";
+
+// ---------- Node / Robot / Grid ----------
+class Node{
+  constructor(x,y){this.x=x;this.y=y;this.isPool=false;this.isEntry=false;this.hasObject=false;this.robots=[];}
+  hasRobot(){return this.robots.length>0}
+  has(l){return this.robots.some(r=>r.light===l)}
+  red(){return this.has(R)} blue(){return this.has(B)} yellow(){return this.has(Y)}
+  black(){return this.has(K)} purple(){return this.has(P)}
+  exY(){return this.robots.some(r=>r.light!==Y)}
+}
+class Robot{
+  constructor(x,y){this.x=x;this.y=y;this.drawX=0;this.drawY=0;this.light=R;this.move="STAY"}
+}
+class Grid{
+  constructor(h,w){
+    this.height=h;this.width=w;this.nodes=[];
+    for(let y=0;y<h;y++){this.nodes[y]=[];for(let x=0;x<w;x++)this.nodes[y][x]=new Node(x,y)}
+    this.pool=null;this.entry=null;this.object=null;
+  }
+  node(x,y){return(x<0||y<0||x>=this.width||y>=this.height)?null:this.nodes[y][x]}
+  isSide(n){return !!n&&(n.x===0||n.x===this.width-1||n.y===0||n.y===this.height-1)}
+  setEntry(n){
+    if(this.entry)this.entry.isEntry=false;
+    this.entry=n; if(n)n.isEntry=true;
+    this.updatePool();
+  }
+  updatePool(){
+    if(!this.entry||!this.pool)return;
+    const e=this.entry,p=this.pool;
+    p.x=e.x===this.width-1?this.width:e.x===0?-1:e.x;
+    p.y=e.y===this.height-1?this.height:e.y===0?-1:e.y;
+    for(const r of p.robots){r.x=p.x;r.y=p.y;syncDraw(r)}
+  }
+}
+
+// ---------- Controller ----------
+function look(r,g){
+  let own=g.pool;
+  const up=g.node(r.x,r.y-1),down=g.node(r.x,r.y+1),left=g.node(r.x-1,r.y),right=g.node(r.x+1,r.y);
+  const c=g.node(r.x,r.y); if(c)own=c;
+  const np=own!==g.pool, L=r.light, obj=own.hasObject;
+  const rOK=!right||right.isPool; // rightNode==null || rightNode.isPoolNode
+  const noL=!left||!left.hasRobot(), noU=!up||!up.hasRobot();
+  let s=null;
+  if(L===R&&!obj&&up&&!up.hasRobot()&&own.red()&&!right&&np) s="RUP";
+  else if(L===R&&!obj&&!up&&left&&!left.hasRobot()&&own.red()&&np) s="RLEFT";
+  else if(L===R&&!obj&&!up&&!left&&own.red()&&np) s="BCENTER";
+  else if(L===R&&!obj&&!up&&left&&left.blue()&&own.red()&&np) s="BCENTER";
+  else if(L===R&&!obj&&up&&up.blue()&&own.red()&&!right&&np) s="BCENTER";
+  else if(L===B&&!obj&&!up&&noL&&own.blue()&&right&&right.blue()&&down&&!down.hasRobot()&&np) s="BDOWN";
+  else if(L===B&&!obj&&up&&!up.hasRobot()&&noL&&own.blue()&&right&&down&&!down.hasRobot()&&np) s="BDOWN";
+  else if(L===B&&!obj&&up&&!up.hasRobot()&&noL&&own.blue()&&!own.yellow()&&!down&&np) s="YCENTER";
+  else if(L===Y&&own.yellow()&&right&&!right.yellow()&&!right.red()&&!down&&np) s="YRIGHT";
+  else if(L===Y&&!own.isEntry&&up&&!up.yellow()&&!up.red()&&!up.blue()&&own.yellow()&&!own.blue()&&!right&&np) s="YUP";
+  else if(L===Y&&own.isEntry) s="YRETURN";
+  else if(L===B&&!obj&&!own.isEntry&&noU&&left&&!left.hasRobot()&&own.blue()&&!own.black()&&rOK
+          &&down&&(down.blue()||down.purple())&&!down.black()&&!down.red()&&np) s="BLDOWN";
+  else if(L===K&&!obj&&!own.isEntry&&own.black()&&!own.purple()&&rOK
+          &&down&&(down.blue()||(down.purple()&&own.blue()))&&!down.black()&&!down.red()&&np) s="BLDOWN";
+  else if(L===K&&!obj&&own.black()&&!own.purple()&&left&&!left.hasRobot()&&rOK
+          &&down&&!down.exY()&&((own.isEntry&&own.blue())||!own.blue())&&np) s="BLDOWN";
+  else if(L===K&&!obj&&!own.isEntry&&own.black()&&own.purple()&&rOK&&down&&down.purple()&&!down.black()&&np) s="BLDOWN";
+  else if(L===K&&own.isEntry&&own.purple()) s="BRETURN";
+  else if(L===B&&!obj&&own.isEntry&&noU&&left&&!left.hasRobot()&&own.blue()&&!own.black()&&rOK&&down&&!down.exY()&&np) s="BLUP";
+  else if(L===R&&!obj&&own.isEntry&&up&&up.black()&&left&&!left.hasRobot()&&own.red()&&rOK&&down&&!down.exY()&&np) s="BCENTER";
+  else if(L===B&&obj&&own.blue()&&right&&(right.blue()||right.black())&&np) s="PCENTER";
+  else if(L===B&&!obj&&own.blue()&&left&&left.purple()
+          &&((right&&(right.blue()||right.black()))||(rOK&&((down&&down.blue())||own.isEntry)))&&np) s="PCENTER";
+  else if(L===B&&!obj&&up&&up.purple()&&((down&&down.blue())||own.isEntry)&&own.blue()&&np) s="PCENTER";
+  else if(L===K&&!obj&&own.black()&&!own.purple()&&!own.blue()&&left&&left.purple()&&rOK&&up&&(up.black()||up.blue())&&np) s="PCENTER";
+  else if(L===K&&obj&&own.black()&&rOK&&up&&(up.black()||up.blue())&&np) s="PCENTER";
+  else if(L===K&&!obj&&own.black()&&!own.purple()&&!own.blue()&&down&&down.purple()&&rOK&&up&&(up.black()||up.blue())&&np) s="PCENTER";
+  else if(L===B&&!obj&&own.blue()&&own.isEntry&&down&&down.purple()&&np) s="PCENTER";
+  if(s)r.move=s;
+}
+
+function step_(r,g,dx,dy,light){
+  const o=g.node(r.x,r.y);
+  if(o){const i=o.robots.indexOf(r);if(i>=0)o.robots.splice(i,1)}
+  r.x+=dx;r.y+=dy;
+  const n=g.node(r.x,r.y); if(n)n.robots.push(r);
+  r.light=light;
+}
+function toPool(r,g,light){
+  const o=g.node(r.x,r.y);
+  if(o){const i=o.robots.indexOf(r);if(i>=0)o.robots.splice(i,1)}
+  r.x=g.pool.x;r.y=g.pool.y;g.pool.robots.push(r);r.light=light;
+}
+function update(r,g){
+  switch(r.move){
+    case "RUP":step_(r,g,0,-1,R);break;
+    case "RDOWN":step_(r,g,0,1,R);break;
+    case "BDOWN":step_(r,g,0,1,B);break;
+    case "RLEFT":step_(r,g,-1,0,R);break;
+    case "BCENTER":r.light=B;break;
+    case "RCENTER":r.light=R;break;
+    case "YCENTER":r.light=Y;break;
+    case "YRIGHT":step_(r,g,1,0,Y);break;
+    case "YUP":step_(r,g,0,-1,Y);break;
+    case "BLDOWN":step_(r,g,0,1,K);break;
+    case "BLUP":step_(r,g,0,-1,K);break;
+    case "PCENTER":r.light=P;break;
+    case "YRETURN":toPool(r,g,Y);break;
+    case "BRETURN":toPool(r,g,K);break;
+  }
+  r.move="STAY";
+}
+function ensureEntryRobot(g){
+  if(!g.entry.hasRobot()&&g.pool.hasRobot()){
+    const p=g.pool.robots, r=p[Math.floor(Math.random()*p.length)];
+    p.splice(p.indexOf(r),1);
+    r.x=g.entry.x;r.y=g.entry.y;g.entry.robots.push(r);
+    return r;
+  }
+  return null;
+}
+
+// ---------- App state ----------
+const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+const SIZE=860,offsetX=150,offsetY=150,nodeSize=30;
+let gap=112,mode=0,h=5,w=5,freq=5,playflag=false,speedzero=false;
+let grid,robots=[],timer=null;
+
+function syncDraw(r){r.drawX=offsetX+r.x*gap;r.drawY=offsetY+r.y*gap}
+function initialize(){
+  grid=new Grid(h,w);
+  grid.entry=grid.node(w-1,h-1);grid.entry.isEntry=true;
+  grid.pool=new Node(w,h);grid.pool.isPool=true;grid.updatePool();
+  grid.object=grid.node(Math.floor(w/2),Math.floor(h/2));grid.object.hasObject=true;
+}
+function robotCount(){
+  const e=grid.entry;
+  const rx=w-e.x>e.x?w-e.x:e.x+1, ry=h-e.y>e.y?h-e.y:e.y+1;
+  return rx+ry-1;
+}
+function initRobots(){
+  grid.nodes.forEach(row=>row.forEach(n=>n.robots=[]));
+  grid.pool.robots=[];
+  robots=[];
+  for(let i=0;i<robotCount();i++){
+    const r=new Robot(grid.pool.x,grid.pool.y);
+    robots.push(r);grid.pool.robots.push(r);syncDraw(r);
+  }
+}
+function resetRobot(){
+  grid.nodes.forEach(row=>row.forEach(n=>n.robots=[]));
+  grid.pool.robots=[];
+  for(const r of robots){
+    r.x=grid.pool.x;r.y=grid.pool.y;r.light=R;r.move="STAY";
+    grid.pool.robots.push(r);syncDraw(r);
+  }
+}
+function tick(){
+  const moved=ensureEntryRobot(grid);
+  let active=robots.filter(()=>Math.random()<0.5);
+  if(moved)active=active.filter(r=>r!==moved);
+  active.forEach(r=>look(r,grid));
+  active.forEach(r=>update(r,grid));
+}
+const running=()=>timer!==null;
+function startTimer(){if(!timer)timer=setInterval(tick,Math.floor(1000/freq))}
+function stopTimer(){if(timer){clearInterval(timer);timer=null}}
+function rebuild(){
+  stopTimer();playflag=false;
+  initialize();gap=Math.floor(560/Math.max(h,w));
+  initRobots();mode=0;updateInfo();
+}
+
+// ---------- Info ----------
+function updateInfo(){
+  const modeText=mode===0?"Simulation":mode===1?"Object Placement":"Entry Node Selection";
+  document.getElementById("info").innerHTML=
+    `<div>Grid: ${grid.width} x ${grid.height}</div>`+
+    `<div>Robots: ${robots.length}</div>`+
+    `<div>Mode: ${modeText}</div>`+
+    `<div>Object node: (${grid.object.x}, ${grid.object.y})</div>`+
+    `<div>Entry node: (${grid.entry.x}, ${grid.entry.y})<br>Pool node: (${grid.pool.x}, ${grid.pool.y})</div>`+
+    `<div>Cycle frequency (Hz): ${freq}</div>`;
+  cv.classList.toggle("pick",mode!==0);
+}
+
+// ---------- Controls ----------
+const $=id=>document.getElementById(id);
+$("start").onclick=()=>{if(mode===0&&!speedzero){startTimer();playflag=true}};
+$("stop").onclick=()=>{if(mode===0){stopTimer();playflag=false}};
+$("reset").onclick=()=>rebuild();
+$("restart").onclick=()=>{
+  if(mode===0&&!running()){
+    resetRobot();
+    if(!speedzero){startTimer();playflag=true}
+    updateInfo();
+  }
+};
+$("mode").onclick=()=>{if(running())return;mode=(mode+1)%3;updateInfo()};
+$("hp").onclick=()=>{h++;rebuild()};
+$("hm").onclick=()=>{if(h>1)h--;rebuild()};
+$("wp").onclick=()=>{w++;rebuild()};
+$("wm").onclick=()=>{if(w>1)w--;rebuild()};
+$("speed").oninput=e=>{
+  const hz=+e.target.value;freq=hz;
+  if(hz===0){stopTimer();speedzero=true;updateInfo();return}
+  speedzero=false;
+  if(running()){stopTimer();startTimer()}
+  if(playflag)startTimer();
+  updateInfo();
+};
+
+cv.addEventListener("click",e=>{
+  if(mode===0)return;
+  const rect=cv.getBoundingClientRect(), k=SIZE/rect.width;
+  const mx=(e.clientX-rect.left)*k, my=(e.clientY-rect.top)*k;
+  let best=null,bd=Infinity;
+  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){
+    const d=Math.hypot(mx-(offsetX+x*gap),my-(offsetY+y*gap));
+    if(d<bd){bd=d;best=grid.node(x,y)}
+  }
+  if(best&&bd<nodeSize+5){
+    if(grid.isSide(best)&&mode===2){
+      grid.setEntry(best);
+      initRobots();updateInfo();
+      return;
+    }
+    if(mode===1){
+      if(grid.object)grid.object.hasObject=false;
+      best.hasObject=true;grid.object=best;updateInfo();
+    }
+  }
+});
+
+// ---------- Rendering ----------
+const COL={RED:"#f00",BLUE:"#00f",YELLOW:"#ff0",BLACK:"#000",PURPLE:"#f0f"};
+function stackOffset(r){
+  const n=(r.x===grid.pool.x&&r.y===grid.pool.y)?grid.pool:grid.node(r.x,r.y);
+  if(!n||n.robots.length<=1)return 0;
+  return n.robots.indexOf(r)*8;
+}
+function draw(){
+  const dpr=window.devicePixelRatio||1;
+  if(cv.width!==SIZE*dpr){cv.width=SIZE*dpr;cv.height=SIZE*dpr}
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,SIZE,SIZE);
+  const px=x=>offsetX+x*gap, py=y=>offsetY+y*gap;
+  // objects
+  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){
+    if(grid.node(x,y).hasObject){
+      ctx.fillStyle="orange";ctx.fillRect(px(x)-20,py(y)-20,40,40);
+      ctx.strokeStyle="#000";ctx.lineWidth=1;ctx.strokeRect(px(x)-20,py(y)-20,40,40);
+    }
+  }
+  // edges
+  ctx.strokeStyle="#000";ctx.lineWidth=2;ctx.beginPath();
+  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){
+    if(x<grid.width-1){ctx.moveTo(px(x),py(y));ctx.lineTo(px(x+1),py(y))}
+    if(y<grid.height-1){ctx.moveTo(px(x),py(y));ctx.lineTo(px(x),py(y+1))}
+  }
+  ctx.moveTo(px(grid.entry.x),py(grid.entry.y));ctx.lineTo(px(grid.pool.x),py(grid.pool.y));
+  ctx.stroke();
+  // nodes
+  ctx.lineWidth=1;
+  for(let y=0;y<grid.height;y++)for(let x=0;x<grid.width;x++){
+    const n=grid.node(x,y);
+    ctx.beginPath();ctx.arc(px(x),py(y),nodeSize/2,0,Math.PI*2);
+    ctx.fillStyle=n.isEntry?"#0f0":"#fff";ctx.fill();
+    ctx.strokeStyle="#000";ctx.stroke();
+  }
+  // robots
+  for(const r of robots){
+    ctx.fillStyle=COL[r.light];
+    ctx.beginPath();ctx.arc(r.drawX,r.drawY-stackOffset(r),7,0,Math.PI*2);ctx.fill();
+  }
+  // pool
+  const bx=px(grid.pool.x),by=py(grid.pool.y);
+  ctx.fillStyle="#0ff";ctx.fillRect(bx-15,by-15,30,30);
+  ctx.strokeStyle="#000";ctx.strokeRect(bx-15,by-15,30,30);
+  grid.pool.robots.forEach((r,i)=>{
+    ctx.fillStyle=COL[r.light]||"#000";
+    ctx.beginPath();ctx.arc(bx,by-i*8,7,0,Math.PI*2);ctx.fill();
+  });
+}
+let last=performance.now();
+function frame(t){
+  const f=1-Math.pow(0.7,(t-last)/16.67);last=t;
+  for(const r of robots){
+    r.drawX+=(offsetX+r.x*gap-r.drawX)*f;
+    r.drawY+=(offsetY+r.y*gap-r.drawY)*f;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+initialize();initRobots();updateInfo();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
